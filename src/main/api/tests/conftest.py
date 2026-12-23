@@ -3,6 +3,7 @@ from collections.abc import Generator
 from typing import Iterator
 from sqlalchemy.engine import Engine, Connection
 
+from src.main.api.models.create_user_response import CreateUserResponse
 from src.main.api.models.credit_account_response import CreditAccountResponse
 from src.main.api.steps.admin_steps import AdminSteps
 from src.main.api.steps.user_steps import UserSteps
@@ -14,7 +15,6 @@ from src.main.api.generators.deposit_account_factory import DepositAccountReques
 from src.main.api.models.create_user_request import CreateUserRequest
 from src.main.api.generators.create_user_factory import CreateUserRequestFactory
 from src.main.api.models.create_account_response import CreateAccountResponse
-from src.main.api.models.credit_account_request import CreditAccountRequest
 from src.main.api.models.deposit_account_response import DepositAccountResponse
 
 
@@ -28,11 +28,11 @@ def create_user(request) -> Generator[CreateUserRequest, None, None]:
 
 
 @pytest.fixture
-def create_another_user(request) -> Generator[CreateUserRequest, None, None]:
+def create_another_user(request) -> Generator[tuple[CreateUserRequest, CreateUserResponse], None, None]:
     role = getattr(request, "param", "ROLE_USER")
     user_request = CreateUserRequestFactory.build(role=role)
     user_response = AdminSteps.valid_create_user(user_request)
-    yield user_request
+    yield user_request, user_response
     AdminSteps.delete_user(user_response.id)
 
 
@@ -44,7 +44,7 @@ def account_create(create_user: CreateUserRequest) -> CreateAccountResponse:
 
 @pytest.fixture
 def credit_request(account_create: CreateAccountResponse, create_user: CreateUserRequest) -> CreditAccountResponse:
-    credit_account = CreditAccountRequestFactory.build(accountId=account_create.id, termMonths=12)
+    credit_account = CreditAccountRequestFactory.build(accountId=account_create.id)
 
     credit_response = UserSteps.credit_request_valid(create_user.username, create_user.password,
                                                      credit_account)

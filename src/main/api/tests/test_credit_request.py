@@ -1,4 +1,5 @@
 import pytest
+
 from src.main.api.models.create_user_request import CreateUserRequest
 from src.main.api.models.create_account_response import CreateAccountResponse
 from src.main.api.models.credit_account_request import CreditAccountRequest
@@ -17,21 +18,23 @@ class TestCreditRequest:
     )
     def test_credit_request(self, create_user: CreateUserRequest,
                             account_create: CreateAccountResponse, credit_db_steps: CreditDbSteps):
-        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id, termMonths=12)
+        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id)
 
         credit_request_response = UserSteps.credit_request_valid(create_user.username, create_user.password,
                                                                  credit_account)
         assert credit_request_response.balance == credit_account.amount, \
             f"Expected credit balance {credit_account.amount}, got {credit_request_response.balance}"
+
         credit_balance = credit_db_steps.get_credit_account_balance(credit_account.accountId)
+
         assert credit_balance == -credit_account.amount, \
             f"Expected database credit balance {-credit_account.amount}, got {credit_balance}"
 
     @pytest.mark.parametrize(
-        "amount",
+        "amount, termMonths",
         [
-            4999,
-            15001
+            (4999, 12),
+            (15001, 10)
         ]
     )
     @pytest.mark.parametrize(
@@ -39,9 +42,10 @@ class TestCreditRequest:
         ["ROLE_CREDIT_SECRET"],
         indirect=True
     )
-    def test_credit_request_with_invalid_credit_amount(self, amount: int, create_user: CreateUserRequest,
+    def test_credit_request_with_invalid_credit_amount(self, amount: int, termMonths: int,
+                                                       create_user: CreateUserRequest,
                                                        account_create: CreateAccountResponse):
-        credit_account = CreditAccountRequest(accountId=account_create.id, amount=amount, termMonths=12)
+        credit_account = CreditAccountRequest(accountId=account_create.id, amount=amount, termMonths=termMonths)
 
         response = UserSteps.credit_request_invalid(create_user.username, create_user.password, credit_account)
 
@@ -56,12 +60,13 @@ class TestCreditRequest:
     )
     def test_regular_user_cannot_request_credit(self, create_user: CreateUserRequest,
                                                 account_create: CreateAccountResponse):
-        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id, termMonths=12)
+        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id)
 
         response = UserSteps.credit_request_with_role_user(create_user.username, create_user.password,
                                                            credit_account)
 
-        assert response.status_code == 403, f"Expected status-code 403, actual {response.status_code}"
+        assert response.json()["detail"] == ErrorMessages.INVALID_ROLE, (
+            f"Expected error{ErrorMessages.INVALID_ROLE}, got {response.json()['detail']}")
 
     @pytest.mark.parametrize(
         "create_user",
@@ -70,7 +75,7 @@ class TestCreditRequest:
     )
     def test_credit_request_with_present_credit(self, create_user: CreateUserRequest,
                                                 account_create: CreateAccountResponse):
-        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id, termMonths=12)
+        credit_account = CreditAccountRequestFactory.build(accountId=account_create.id)
 
         UserSteps.credit_request_valid(create_user.username, create_user.password,
                                        credit_account)
@@ -81,14 +86,19 @@ class TestCreditRequest:
             f"Expected error '{ErrorMessages.USER_ALREADY_HAS_ACTIVE_CREDIT}', got '{response.json()['error']}'"
 
     @pytest.mark.parametrize(
-        "create_user",
+        "create_another_user",
         ["ROLE_CREDIT_SECRET"],
         indirect=True
     )
-    def test_credit_request_with_unknown_id(self, create_user: CreateUserRequest):
-        credit_account = CreditAccountRequestFactory.build(accountId=9999, termMonths=12)
+    def test_credit_request_with_unknown_id(self,
+                                            create_another_user: tuple[CreateUserRequest, CreateAccountResponse]):
+        user_request, user_response = create_another_user
 
-        response = UserSteps.credit_request_nonexistent_account(create_user.username, create_user.password,
+        credit_account = CreditAccountRequestFactory.build(accountId=9999)
+
+        response = UserSteps.credit_request_nonexistent_account(user_request.username, user_request.password,
                                                                 credit_account)
 
-        assert response.status_code == 404, f"Expected status-code 404, actual {response.status_code}"
+        assert response.json()["error"] == ErrorMessages.UNKNOWN_CREDIT_REQUEST.format(
+            credit_account.accountId, user_response.id)
+        f"Expected error {ErrorMessages.UNKNOWN_CREDIT_REQUEST}, got {response.json()['error']} "

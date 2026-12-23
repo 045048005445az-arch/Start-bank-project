@@ -1,7 +1,7 @@
 import pytest
 
+from src.main.api.models.create_user_response import CreateUserResponse
 from src.main.api.constans.error_messages import ErrorMessages
-from src.main.api.models.credit_account_request import CreditAccountRequest
 from src.main.api.models.credit_account_response import CreditAccountResponse
 from src.main.api.models.repay_credit_request import RepayCreditRequest
 from src.main.api.steps.user_steps import UserSteps
@@ -22,20 +22,23 @@ class TestCreditRepay:
                                   credit_db_steps: CreditDbSteps):
         credit_repay_request = RepayCreditRequest(creditId=credit_request.creditId, accountId=account_create.id,
                                                   amount=credit_request.amount)
+
         credit_repay_response = UserSteps.repay_credit_valid(create_user.username, create_user.password,
                                                              credit_repay_request)
 
         assert credit_repay_response.amountDeposited == credit_repay_request.amount, \
             f"Expected repayment amount {credit_repay_request.amount}, got {credit_repay_response.amountDeposited}"
+
         assert credit_repay_response.creditId == credit_repay_request.creditId, \
             f"Expected response credit ID {credit_repay_request.creditId}, got {credit_repay_response.creditId}"
+
         credit_balance = credit_db_steps.get_credit_account_balance(account_create.id)
         assert credit_balance == 0, f"Expected database credit balance 0 after repayment, got {credit_balance}"
 
-    @pytest.mark.parametrize("credit_amount, repay_amount, expected_error",
+    @pytest.mark.parametrize("repay_amount_delta, expected_error",
                              [
-                                 (6000, 5000, ErrorMessages.INSUFFICIENT_CREDIT_REPAY),
-                                 (6000, 7000, ErrorMessages.INSUFFICIENT_FUNDS),
+                                 (-1, ErrorMessages.INSUFFICIENT_CREDIT_REPAY),
+                                 (1, ErrorMessages.INSUFFICIENT_FUNDS),
                              ]
                              )
     @pytest.mark.parametrize(
@@ -43,29 +46,16 @@ class TestCreditRepay:
         ["ROLE_CREDIT_SECRET"],
         indirect=True
     )
-    def test_invalid_credit_repay(self, credit_amount, repay_amount,
+    def test_invalid_credit_repay(self, repay_amount_delta: int,
                                   create_user: CreateUserRequest,
-                                  account_create: CreateAccountResponse, expected_error
+                                  account_create: CreateAccountResponse, expected_error,
+                                  credit_request: CreditAccountResponse
                                   ):
-        credit_account = CreditAccountRequest(
-            accountId=account_create.id,
-            amount=credit_amount,
-            termMonths=12
-        )
-
-        credit_request = UserSteps.credit_request_valid(
-            create_user.username,
-            create_user.password,
-            credit_account
-        )
-
         credit_repay = RepayCreditRequest(creditId=credit_request.creditId, accountId=account_create.id,
-                                          amount=repay_amount)
-        response = UserSteps.repay_credit_invalid(
-            create_user.username,
-            create_user.password,
-            credit_repay
-        )
+                                          amount=(credit_request.amount + repay_amount_delta))
+
+        response = UserSteps.repay_credit_invalid(create_user.username, create_user.password, credit_repay)
+
         assert response.json()["error"].startswith(expected_error), \
             (f"Expected an error starting with '{expected_error}', "
              f"got '{response.json()['error']}'")
@@ -76,20 +66,29 @@ class TestCreditRepay:
         indirect=True
     )
     def test_user_cannot_repay_another_users_credit(self, create_user: CreateUserRequest,
-                                                    create_another_user: CreateUserRequest,
+                                                    create_another_user: tuple[CreateUserRequest, CreateUserResponse],
                                                     account_create: CreateAccountResponse,
                                                     credit_request: CreditAccountResponse,
                                                     credit_db_steps: CreditDbSteps):
         credit_repay = RepayCreditRequest(creditId=credit_request.creditId, accountId=account_create.id,
                                           amount=credit_request.amount)
+
+        user_request, user_response = create_another_user
+
         balance_before = credit_db_steps.get_credit_account_balance(account_create.id)
-        response = UserSteps.repay_credit_unavailable(create_another_user.username,
-                                                      create_another_user.password,
+
+        response = UserSteps.repay_credit_unavailable(user_request.username,
+                                                      user_request.password,
                                                       credit_repay)
         balance_after = credit_db_steps.get_credit_account_balance(account_create.id)
+
         assert balance_after == balance_before, \
             f"Expected credit balance to remain {balance_before}, got {balance_after}"
-        assert response.status_code == 404, f"Expected status code 404, got {response.status_code}"
+        assert response.json()["error"] == ErrorMessages.CREDIT_ACCOUNT_NOT_FOUND_OR_NOT_OWNED.format(
+            credit_repay.accountId,
+            user_response.id
+        ), \
+            f"Expected error message ErrorMessages.CREDIT_ACCOUNT_NOT_FOUND_OR_NOT_OWNED "
 
     @pytest.mark.parametrize(
         "create_user",
@@ -101,7 +100,9 @@ class TestCreditRepay:
                                                   credit_request: CreditAccountResponse):
         credit_repay = RepayCreditRequest(creditId=9999, accountId=account_create.id,
                                           amount=credit_request.amount)
+
         credit_repay_response = UserSteps.repay_credit_with_unknown_id(create_user.username, create_user.password,
                                                                        credit_repay)
 
-        assert credit_repay_response.status_code == 404, f"Expected status code 404, got {credit_repay_response.status_code}"
+        assert credit_repay_response.json()["error"] == ErrorMessages.CREDIT_NOT_FOUND.format(credit_repay.creditId), \
+            f"Expected error message: {ErrorMessages.CREDIT_NOT_FOUND}, got {credit_repay_response.json()['error']} "

@@ -5,8 +5,11 @@ from src.main.api.models.credit_account_request import CreditAccountRequest
 
 class CreditAccountRequestFactory(ModelFactory[CreditAccountRequest]):
     accountId = Require()
-    termMonths = Require()
 
     @classmethod
     def amount(cls) -> int:
         return cls.__random__.randint(5000, 15000)
+
+    @classmethod
+    def termMonths(cls) -> int:
+        return cls.__random__.randint(1, 12)
